@@ -349,10 +349,25 @@ def _rating_predictions(
     else:
         user_vector = np.mean(factors, axis=0)
 
-    raw_scores = model["global_mean"] + factors @ user_vector
+    # Only compute predictions for movies that actually exist in the catalog
+    # and are trained in the model, avoiding full matrix multiplication
+    catalog_movie_ids_set = set(catalog["movieId"].values.astype(int))
+    trained_in_catalog = [
+        movie_id for movie_id in movie_indices.keys() 
+        if movie_id in catalog_movie_ids_set
+    ]
+    
+    if not trained_in_catalog:
+        # No trained movies in this catalog, return empty
+        return {}
+    
+    # Compute predictions only for trained movies in this catalog
+    indices_array = np.array([movie_indices[movie_id] for movie_id in trained_in_catalog], dtype=int)
+    raw_scores = model["global_mean"] + factors[indices_array] @ user_vector
+    
     return {
-        int(movie_id): float(np.clip(raw_scores[index], 0.5, 5.0))
-        for movie_id, index in movie_indices.items()
+        movie_id: float(np.clip(raw_scores[i], 0.5, 5.0))
+        for i, movie_id in enumerate(trained_in_catalog)
     }
 
 
@@ -663,31 +678,34 @@ def _compute_recommendations(
             return []
 
         cast_values = catalog["_cast_norm"].fillna("").astype("string")
+        # First try exact substring match - fastest
         exact_matches = cast_values.str.contains(
             cast_query,
             regex=False,
             na=False,
         )
-
-        def cast_matches(normalized_cast: Any) -> bool:
-            if not isinstance(normalized_cast, str) or not normalized_cast:
-                return False
-            if cast_query in normalized_cast:
-                return True
-            cast_tokens = normalized_cast.split()
-            return all(
-                any(
-                    SequenceMatcher(None, query_token, cast_token).ratio() >= 0.8
-                    for cast_token in cast_tokens
+        
+        if exact_matches.any():
+            filtered_catalog = catalog[exact_matches].reset_index(drop=True)
+        else:
+            # Only fall back to fuzzy matching if no exact matches
+            # Use simpler token-based matching instead of SequenceMatcher
+            query_tokens = cast_query.split()
+            def cast_matches_fuzzy(normalized_cast: Any) -> bool:
+                if not isinstance(normalized_cast, str) or not normalized_cast:
+                    return False
+                cast_tokens = normalized_cast.split()
+                # Match if any query token appears in cast tokens
+                return any(
+                    any(
+                        query_token in cast_token or cast_token.startswith(query_token)
+                        for cast_token in cast_tokens
+                    )
+                    for query_token in query_tokens
                 )
-                for query_token in cast_query.split()
-            )
-
-        filtered_catalog = (
-            catalog[exact_matches]
-            if exact_matches.any()
-            else catalog[cast_values.map(cast_matches)]
-        ).reset_index(drop=True)
+            
+            filtered_catalog = catalog[cast_values.map(cast_matches_fuzzy)].reset_index(drop=True)
+        
         if filtered_catalog.empty:
             return []
 
