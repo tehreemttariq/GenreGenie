@@ -915,10 +915,34 @@ def _render_discover(catalog: pd.DataFrame, movie_labels: dict[int, str]) -> Non
         movie_column, upload_column, prompt_column = st.columns([1.2, 1, 1])
         with movie_column:
             # Use a search-based approach for movie selection
+            def _add_favorite_movie():
+                movie_search = st.session_state.get("movie_search_input", "").strip()
+                if not movie_search:
+                    return
+                
+                search_lower = movie_search.lower()
+                matches = [
+                    mid for mid, title in movie_labels.items()
+                    if search_lower in title.lower()
+                ]
+                
+                if matches:
+                    mid = matches[0]
+                    current = st.session_state.get("loved_movies", [])
+                    if mid not in current and len(current) < 3:
+                        st.session_state["loved_movies"] = current + [mid]
+                        st.session_state["movie_search_input"] = ""
+                    elif len(current) >= 3:
+                        st.warning("Maximum 3 movies selected")
+                    else:
+                        st.info("Movie already added")
+                else:
+                    st.error(f"No movies found matching '{movie_search}'")
+            
             col1, col2 = st.columns([0.75, 0.25])
             
             with col1:
-                movie_search = st.text_input(
+                st.text_input(
                     "Search movie titles",
                     key="movie_search_input",
                     placeholder="e.g., Inception, The Matrix...",
@@ -926,28 +950,7 @@ def _render_discover(catalog: pd.DataFrame, movie_labels: dict[int, str]) -> Non
                 )
             
             with col2:
-                if st.button("Add", key="add_movie_btn", use_container_width=True):
-                    if movie_search.strip():
-                        # Find matching movies
-                        search_lower = movie_search.strip().lower()
-                        matches = [
-                            mid for mid, title in movie_labels.items()
-                            if search_lower in title.lower()
-                        ]
-                        
-                        if matches:
-                            mid = matches[0]  # Take first match
-                            current = st.session_state.get("loved_movies", [])
-                            if mid not in current and len(current) < 3:
-                                st.session_state["loved_movies"] = current + [mid]
-                                st.session_state["movie_search_input"] = ""  # Clear input
-                                st.rerun()
-                            elif len(current) >= 3:
-                                st.warning("Maximum 3 movies selected")
-                            else:
-                                st.info("Movie already added")
-                        else:
-                            st.error(f"No movies found matching '{movie_search}'")
+                st.button("Add", key="add_movie_btn", use_container_width=True, on_click=_add_favorite_movie)
             
             # Display selected movies
             selected = st.session_state.get("loved_movies", [])
