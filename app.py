@@ -142,10 +142,11 @@ def _iter_tmdb_incremental_records():
                 yield record
 
 
+@st.cache_resource(show_spinner=False)
 def _linked_tmdb_ids() -> set[int]:
     if not LINKS_PATH.is_file():
         return set()
-    links = pd.read_csv(LINKS_PATH, usecols=["tmdbId"])
+    links = pd.read_csv(LINKS_PATH, usecols=["tmdbId"], dtype={"tmdbId": "float64"})
     return set(
         pd.to_numeric(links["tmdbId"], errors="coerce")
         .dropna()
@@ -170,7 +171,7 @@ def _load_movie_catalog(
     catalog_fingerprint: tuple[tuple[str, int, int], ...],
 ) -> pd.DataFrame:
     del catalog_fingerprint
-    movies = pd.read_csv(MOVIES_PATH)
+    movies = pd.read_csv(MOVIES_PATH, dtype={"movieId": "int64", "title": "string", "genres": "string"}, low_memory=False)
     tmdb_catalog = load_or_build_tmdb_full_catalog(
         TMDB_FULL_LOAD_PATHS,
         TMDB_CACHE_PATH,
@@ -205,10 +206,11 @@ def _load_movie_labels(
     }
 
 
+@st.cache_resource(show_spinner=False)
 def _training_movie_indices() -> dict[int, int]:
     from sklearn.model_selection import train_test_split
 
-    ratings = pd.read_csv(RATINGS_PATH)
+    ratings = pd.read_csv(RATINGS_PATH, usecols=["userId", "movieId", "rating"])
     if not {"userId", "movieId", "rating"}.issubset(ratings.columns) or len(ratings) < 3:
         raise ValueError("Cleaned ratings data cannot be used to load the SVD model.")
     train_validation, _ = train_test_split(

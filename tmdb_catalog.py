@@ -215,7 +215,16 @@ def load_or_build_tmdb_full_catalog(
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             if manifest.get("sources") == fingerprint:
-                return pd.read_csv(cache_path, keep_default_na=False)
+                return pd.read_csv(
+                    cache_path, 
+                    keep_default_na=False,
+                    low_memory=False,
+                    dtype={
+                        "movieId": "int64",
+                        "tmdb_id": "int64",
+                        "rating_prediction": "float32",
+                    }
+                )
         except (OSError, TypeError, ValueError, pd.errors.ParserError) as error:
             LOGGER.warning("Rebuilding unreadable TMDB cache: %s", error)
 
