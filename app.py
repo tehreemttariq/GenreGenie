@@ -412,6 +412,45 @@ def _catalog_genres(catalog: pd.DataFrame) -> list[str]:
     )
 
 
+@st.cache_resource(show_spinner=False)
+def _movie_title_search_index(
+    movie_labels: dict[int, str],
+) -> tuple[tuple[int, str, str], ...]:
+    return tuple(
+        (int(movie_id), title, normalize_search_text(title))
+        for movie_id, title in movie_labels.items()
+    )
+
+
+def _title_suggestions(
+    movie_labels: dict[int, str],
+    query: str,
+    selected_ids: list[int],
+    limit: int = 8,
+) -> list[tuple[int, str]]:
+    normalized_query = normalize_search_text(query)
+    if not normalized_query:
+        return []
+
+    selected = set(selected_ids)
+    matches: list[tuple[bool, int, str]] = []
+    for movie_id, title, normalized_title in _movie_title_search_index(movie_labels):
+        if movie_id in selected:
+            continue
+        if normalized_query not in normalized_title:
+            continue
+        starts_with_query = normalized_title.startswith(normalized_query)
+        matches.append((starts_with_query, int(movie_id), title))
+
+    matches.sort(
+        key=lambda item: (
+            not item[0],
+            item[1],
+        )
+    )
+    return [(movie_id, title) for _, movie_id, title in matches[:limit]]
+
+
 def _find_similar(movie_id: int) -> None:
     active_filters = dict(st.session_state.get("active_filters", {}))
     active_filters.update(
@@ -648,7 +687,10 @@ def _start_recommendations(catalog: pd.DataFrame) -> None:
         "excluded_ids": excluded_ids,
         "detected": detected,
     }
-    st.session_state.pop("similarity_threshold", None)
+    if selected_movies:
+        st.session_state["similarity_threshold"] = 75
+    else:
+        st.session_state.pop("similarity_threshold", None)
     st.session_state.pop("selected_movie_detail", None)
     st.session_state["shuffle_seed"] = 0
     st.session_state["page"] = "Recommendations"
@@ -850,53 +892,88 @@ def _render_discover(catalog: pd.DataFrame, movie_labels: dict[int, str]) -> Non
     _render_recommendation_controls()
 
     st.markdown('<div class="step-heading"><span>01</span> Choose a feeling</div>', unsafe_allow_html=True)
-    st.caption("Select one or more; your shortlist will stay true to the moods you choose.")
+    st.caption("Choose any combination below, then apply once.")
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stForm"] div[data-testid="stCheckbox"] > label {
+            width: 100%;
+            min-height: 2.6rem;
+            padding: 0.55rem 0.85rem;
+            border: 1px solid rgba(185, 143, 255, 0.24);
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.035);
+            transition: background 140ms ease, border-color 140ms ease;
+        }
+        div[data-testid="stForm"] div[data-testid="stCheckbox"] > label:has(input:checked) {
+            border-color: rgba(200, 145, 255, 0.85);
+            background: linear-gradient(110deg, rgba(125, 53, 232, 0.45), rgba(191, 55, 207, 0.35));
+        }
+        div[data-testid="stForm"] div[data-testid="stCheckbox"] > label > div:first-child {
+            transform: scale(1.25);
+        }
+        div[data-testid="stForm"] div[data-testid="stCheckbox"] > label > div:last-child {
+            flex: 1;
+            text-align: center;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
     selected_genres = set(st.session_state.get("selected_genres", []))
     available_genres = _catalog_genres(catalog)
     primary_choices = [
         choice for choice in GENRE_CHOICES if choice[2] in available_genres
     ]
-    genre_columns = st.columns(3)
-    for index, (icon, label, value) in enumerate(primary_choices):
-        with genre_columns[index % 3]:
-            with st.container(border=True):
-                active = value in selected_genres
-                st.markdown(
-                    f'<div class="choice-copy">{_icon_svg(icon, "choice-icon")}'
-                    f'<span>{html.escape(label)}</span></div>',
-                    unsafe_allow_html=True,
-                )
-                st.button(
-                    "Selected ✓" if active else "Choose vibe",
-                    key=f"genre_choice_{index}",
-                    type="primary" if active else "secondary",
-                    on_click=_toggle_genre,
-                    args=(value,),
-                    use_container_width=True,
-                )
-
     remaining_genres = [
         genre for genre in available_genres
         if genre not in {choice[2] for choice in primary_choices}
     ]
-    if remaining_genres:
-        with st.expander("Explore all catalog genres", expanded=False):
-            st.caption("Choose any additional genre to shape your shortlist.")
-            extra_columns = st.columns(4, gap="small")
-            for index, genre in enumerate(remaining_genres):
-                with extra_columns[index % 4]:
-                    st.button(
-                        f"{'✓ ' if genre in selected_genres else ''}{genre}",
-                        key=f"catalog_genre_{index}",
-                        type=(
-                            "primary"
-                            if genre in selected_genres
-                            else "secondary"
-                        ),
-                        on_click=_toggle_genre,
-                        args=(genre,),
-                        use_container_width=True,
+    with st.form("genre_selection_form", border=False):
+        genre_columns = st.columns(3)
+        for index, (icon, label, value) in enumerate(primary_choices):
+            key = f"genre_choice_{index}"
+            if key not in st.session_state:
+                st.session_state[key] = value in selected_genres
+            with genre_columns[index % 3]:
+                with st.container(border=True):
+                    st.markdown(
+                        f'<div class="choice-copy">{_icon_svg(icon, "choice-icon")}'
+                        f'<span>{html.escape(label)}</span></div>',
+                        unsafe_allow_html=True,
                     )
+                    st.checkbox(
+                        "Choose vibe",
+                        key=key,
+                    )
+
+        if remaining_genres:
+            with st.expander("Explore all catalog genres", expanded=False):
+                st.caption("Choose any additional genre to shape your shortlist.")
+                extra_columns = st.columns(4, gap="small")
+                for index, genre in enumerate(remaining_genres):
+                    key = f"catalog_genre_{index}"
+                    if key not in st.session_state:
+                        st.session_state[key] = genre in selected_genres
+                    with extra_columns[index % 4]:
+                        st.checkbox(genre, key=key)
+
+        if st.form_submit_button(
+            "Apply moods",
+            key="apply_genres",
+            type="primary",
+        ):
+            chosen_genres = [
+                value
+                for index, (_, _, value) in enumerate(primary_choices)
+                if st.session_state.get(f"genre_choice_{index}", False)
+            ]
+            chosen_genres.extend(
+                genre
+                for index, genre in enumerate(remaining_genres)
+                if st.session_state.get(f"catalog_genre_{index}", False)
+            )
+            st.session_state["selected_genres"] = chosen_genres
 
     st.markdown('<div class="step-heading"><span>02</span> Set the scene</div>', unsafe_allow_html=True)
     st.radio(
@@ -914,45 +991,44 @@ def _render_discover(catalog: pd.DataFrame, movie_labels: dict[int, str]) -> Non
         )
         movie_column, upload_column, prompt_column = st.columns([1.2, 1, 1])
         with movie_column:
-            # Use a search-based approach for movie selection
-            def _add_favorite_movie():
-                movie_search = st.session_state.get("movie_search_input", "").strip()
-                if not movie_search:
+            def _select_favorite_movie(movie_id: int) -> None:
+                if len(st.session_state.get("loved_movies", [])) >= 3:
                     return
-                
-                search_lower = movie_search.lower()
-                matches = [
-                    mid for mid, title in movie_labels.items()
-                    if search_lower in title.lower()
-                ]
-                
-                if matches:
-                    mid = matches[0]
-                    current = st.session_state.get("loved_movies", [])
-                    if mid not in current and len(current) < 3:
-                        st.session_state["loved_movies"] = current + [mid]
-                        st.session_state["movie_search_input"] = ""
-                    elif len(current) >= 3:
-                        st.warning("Maximum 3 movies selected")
-                    else:
-                        st.info("Movie already added")
-                else:
-                    st.error(f"No movies found matching '{movie_search}'")
-            
-            col1, col2 = st.columns([0.75, 0.25])
-            
-            with col1:
-                st.text_input(
-                    "Search movie titles",
-                    key="movie_search_input",
-                    placeholder="e.g., Inception, The Matrix...",
-                    help="Type a movie title to add (up to 3)",
+                current = list(st.session_state.get("loved_movies", []))
+                if movie_id not in current:
+                    st.session_state["loved_movies"] = current + [movie_id]
+                st.session_state["movie_search_input"] = ""
+
+            st.text_input(
+                "Search movie titles",
+                key="movie_search_input",
+                placeholder="e.g., Toy, Scary, Mean...",
+                help="Choose up to 3 movies from the live suggestions.",
+            )
+
+            selected = list(st.session_state.get("loved_movies", []))
+            movie_search = str(
+                st.session_state.get("movie_search_input", "")
+            ).strip()
+            if movie_search:
+                suggestions = _title_suggestions(
+                    movie_labels,
+                    movie_search,
+                    selected,
                 )
-            
-            with col2:
-                st.button("Add", key="add_movie_btn", use_container_width=True, on_click=_add_favorite_movie)
-            
-            # Display selected movies
+                if suggestions:
+                    st.caption("Choose a movie:")
+                    for movie_id, title in suggestions:
+                        st.button(
+                            title,
+                            key=f"favorite_suggestion_{movie_id}",
+                            use_container_width=True,
+                            on_click=_select_favorite_movie,
+                            args=(movie_id,),
+                        )
+                elif len(selected) < 3:
+                    st.caption("No matching titles.")
+
             selected = st.session_state.get("loved_movies", [])
             if selected:
                 st.caption("Selected:")
@@ -962,9 +1038,13 @@ def _render_discover(catalog: pd.DataFrame, movie_labels: dict[int, str]) -> Non
                     with col_title:
                         st.caption(f"• {title}")
                     with col_remove:
-                        if st.button("✕", key=f"remove_movie_{mid}", use_container_width=True):
-                            st.session_state["loved_movies"] = [m for m in selected if m != mid]
-                            st.rerun()
+                        st.button(
+                            "✕",
+                            key=f"remove_movie_{mid}",
+                            use_container_width=True,
+                            on_click=_remove_favorite_movie,
+                            args=(mid,),
+                        )
         with upload_column:
             # Filter by actor/cast
             cast_search = st.text_input(
@@ -994,13 +1074,11 @@ def _render_discover(catalog: pd.DataFrame, movie_labels: dict[int, str]) -> Non
         _start_recommendations(catalog)
 
 
-def _toggle_genre(value: str) -> None:
-    selected = list(st.session_state.get("selected_genres", []))
-    if value in selected:
-        selected.remove(value)
-    else:
-        selected.append(value)
-    st.session_state["selected_genres"] = selected
+def _remove_favorite_movie(movie_id: int) -> None:
+    selected = list(st.session_state.get("loved_movies", []))
+    st.session_state["loved_movies"] = [
+        selected_id for selected_id in selected if selected_id != movie_id
+    ]
 
 
 def _render_recommendations(
@@ -1777,7 +1855,8 @@ with st.sidebar:
         )
 
 if st.session_state["page"] == "Discover":
-    _render_discover(catalog, movie_labels)
+    discover_fragment = getattr(st, "fragment", lambda func: func)
+    discover_fragment(_render_discover)(catalog, movie_labels)
 elif st.session_state["page"] == "Recommendations":
     with st.expander("Adjust your shortlist", expanded=False):
         _render_recommendation_controls()

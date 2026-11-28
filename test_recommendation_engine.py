@@ -220,6 +220,32 @@ def test_selected_genres_use_and_then_or_without_unfiltered_fallback():
     assert all(movie["movie_id"] != 4 for movie in recommendations)
 
 
+def test_similar_movie_ranking_requires_75_percent_and_prefers_director():
+    catalog = prepare_catalog(
+        pd.DataFrame(
+            [
+                (1, "Inception (2010)", "Action|Sci-Fi|Thriller", "Christopher Nolan", "Leonardo DiCaprio"),
+                (2, "Dunkirk (2017)", "Action|Sci-Fi|Thriller", "Christopher Nolan", "Leonardo DiCaprio"),
+                (3, "Batman Knightfall (2026)", "Action|Drama", "Unknown", "Michael Keaton"),
+            ],
+            columns=["movieId", "title", "genres", "director", "cast"],
+        )
+    )
+    recommendations = rank_recommendations(
+        catalog=catalog,
+        predictions={1: 4.8, 2: 4.5, 3: 4.0},
+        prompt="",
+        seed_movie_ids={1},
+        top_n=10,
+        minimum_rating=3.0,
+        minimum_match_pct=75,
+    )
+
+    assert recommendations
+    assert all(movie["match_pct"] >= 75 for movie in recommendations)
+    assert recommendations[0]["movie_id"] == 2
+
+
 def test_pool_size_counts_filtered_movies_before_count_and_shuffle():
     catalog = prepare_catalog(
         pd.DataFrame(
@@ -537,5 +563,5 @@ def test_find_similar_uses_match_strength_instead_of_diversity_jitter():
     assert [movie["movie_id"] for movie in conservative] == [
         movie["movie_id"] for movie in high_diversity
     ]
-    assert [movie["movie_id"] for movie in conservative] == [2, 3]
+    assert [movie["movie_id"] for movie in conservative] == [3, 2]
     assert all(movie["match_pct"] >= 75 for movie in conservative)

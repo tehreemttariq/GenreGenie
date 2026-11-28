@@ -17,8 +17,6 @@
 \usepackage[most]{tcolorbox}
 \usepackage{tikz}
 \usepackage{pgfplots}
-\usepackage{booktabs}
-\usepackage{float}
 \usepackage{tabularx}
 \usepackage{soul}
 \usetikzlibrary{positioning, arrows.meta, shapes}
@@ -92,7 +90,7 @@
 \vspace{-0.5em}
 
 \begin{abstract}
-GenreGenie is a production-ready Streamlit application that transforms movie discovery through collaborative filtering and real-time TMDB metadata enrichment. This comprehensive report documents the complete system architecture spanning data acquisition, machine learning infrastructure, application layer, and production deployment. The application implements regularized SVD matrix factorization trained on 100,000+ MovieLens ratings, integrates TMDB catalog normalization with incremental synchronization, provides hybrid ranking with genre-era filtering, and delivers personalized recommendations through an intuitive web interface. We detail all phases from problem definition through full implementation, including data preprocessing, model training and evaluation, metadata normalization, recommendation generation, user interface design, authentication, database persistence, and rigorous testing protocols.
+GenreGenie is a production-ready Streamlit application that transforms movie discovery through collaborative filtering and real-time TMDB metadata enrichment. This comprehensive report documents the complete system architecture spanning data acquisition, machine learning infrastructure, application layer, and production deployment. The application implements regularized SVD matrix factorization trained on 100,000+ MovieLens ratings, integrates TMDB catalog normalization with incremental synchronization, provides hybrid ranking with genre-era filtering, and delivers personalized recommendations through an intuitive web interface. We detail all phases from problem definition through full implementation, including data preprocessing, model training and evaluation, metadata normalization, recommendation generation, user interface design, session state persistence, and rigorous testing protocols.
 \end{abstract}
 
 \tableofcontents
@@ -136,7 +134,7 @@ Modern streaming platforms confront users with thousands of available titles, cr
     \item \textbf{Session-Aware Exploration}: Tracks viewed movies, deprioritizes repeats, supports genre-era refinement
     \item \textbf{Upload Support}: Poster OCR recognition and watchlist CSV import for priming recommendations
     \item \textbf{Metadata Fallback}: Graceful degradation when APIs unavailable or model missing
-    \item \textbf{Production Deployment}: Docker-ready with authentication, secure database persistence, and error handling
+    \item \textbf{Production Deployment}: Docker-ready with strict input validation, session state persistence, and error handling
 \end{enumerate}
 
 \subsection{AI Justification}
@@ -634,7 +632,7 @@ Session state manages filter preferences, viewed movies, and exploration history
 Streamlit entry point orchestrating:
 
 \begin{itemize}
-    \item Page routing (About → Discover → Recommendations)
+    \item Page routing (About $\rightarrow$ Discover $\rightarrow$ Recommendations)
     \item Session state initialization and persistence
     \item TMDB catalog loading with caching and manifest tracking
     \item SVD model loading with fallback to deterministic baseline when unavailable
@@ -647,7 +645,7 @@ Streamlit entry point orchestrating:
 Hybrid ranking and metadata parsing:
 
 \begin{itemize}
-    \item Genre synonym resolution (e.g., ``sci-fi'' → ``Sci-Fi'')
+    \item Genre synonym resolution (e.g., ``sci-fi'' $\rightarrow$ ``Sci-Fi'')
     \item Mood presets (``Romantic'', ``Funny / Feel-Good'', era-based moods)
     \item User preference parsing from upload or UI input
     \item Strict genre filtering with relaxation when pool too small
@@ -691,7 +689,7 @@ High-performance movie lookup with caching:
 \begin{itemize}
     \item LRU-cached CSV loading (one-time cost per session)
     \item Functions: \texttt{get\_movie(id)}, \texttt{get\_popular\_movies(n)}, \texttt{search\_movies()}, \texttt{get\_movies\_by\_genre()}
-    \item Regex year extraction from title strings (e.g., ``Toy Story (1995)'' → title + year)
+    \item Regex year extraction from title strings (e.g., ``Toy Story (1995)'' $\rightarrow$ title + year)
     \item TMDB ID linking for poster and metadata enrichment
     \item Returns real movie objects instead of bare IDs throughout application
 \end{itemize}
@@ -701,7 +699,7 @@ High-performance movie lookup with caching:
 Interactive onboarding for new users:
 
 \begin{itemize}
-    \item Two-step interface: Step 1 (genre multiselect) → Step 2 (one-card movie rating)
+    \item Two-step interface: Step 1 (genre multiselect) $\rightarrow$ Step 2 (one-card movie rating)
     \item Star rating widget via \texttt{st.feedback("stars")}
     \item Progress tracking (``X of 5 rated'') with visual indicators
     \item Skip/Haven't Seen buttons with state management
@@ -722,32 +720,6 @@ Recommendation gallery and movie cards:
     \item Director, cast, and production credit display
     \item TMDB data fetching with caching and fallback
     \item Similar movies discovery (75\% metadata match threshold)
-\end{itemize}
-
-\subsubsection{Database Persistence (\texttt{db.py})}
-
-SQLite backend for user management:
-
-\begin{itemize}
-    \item \textbf{Users Table}: username, password hash, creation timestamp
-    \item \textbf{User Ratings}: user-movie ratings with foreign key constraints
-    \item \textbf{Watchlist}: user saved movies
-    \item \textbf{User Preferences}: genre selections and era preferences per user
-    \item \textbf{Session History}: viewed movies and recommendations per session
-    \item Schema initialization with unique constraints and indexes
-\end{itemize}
-
-\subsubsection{Authentication (\texttt{auth.py})}
-
-Secure user account management:
-
-\begin{itemize}
-    \item Bcrypt password hashing (primary)
-    \item PBKDF2-SHA256 fallback (100,000 iterations) when bcrypt unavailable
-    \item User signup with validation (username length, password strength, confirmation match)
-    \item Login verification with hash comparison
-    \item User existence checking to prevent duplicate registration
-    \item Session-based authentication state
 \end{itemize}
 
 \subsubsection{Fold-In Strategy (\texttt{foldin.py})}
@@ -834,7 +806,7 @@ TMDB Integration & TMDB v3 REST API, v4 Read Access Token \\
 Version Control & Git \\
 Testing & pytest \\
 Containerization & Docker (optional) \\
-Database & SQLite \\
+State Management & Streamlit Session State \\
 \bottomrule
 \end{tabular}
 \caption{GenreGenie technology stack}
@@ -939,37 +911,41 @@ test\_tmdb\_incremental\_sync.py & 04\_tmdb\_incremental\_sync.py & API sync, ch
 \centering
 \small
 \renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{p{3.0cm}p{4.2cm}>{\raggedright\arraybackslash}X}
+\begin{tabularx}{\textwidth}{p{3.0cm}p{4.4cm}>{\raggedright\arraybackslash}X}
 \toprule
 \textbf{Git Author} & \textbf{Project Module} & \textbf{Contribution} \\
 \midrule
-\multicolumn{3}{l}{\textbf{Member 1: Aina Asad (l242519) — Core System}} \\
+\multicolumn{3}{l}{\textbf{Member 1: Aina Asad (l242519) — Data Pipeline, Core Models \& App Integration}} \\
 \midrule
-Aina Asad & \texttt{src/model.py} & SVD and Baseline collaborative filtering models \\
+Aina Asad & \texttt{data\_scripts/} (Phase 2) & Data collection, cleaning, and feature engineering pipeline \\
 \addlinespace
-Aina Asad & \texttt{src/train.py} & Training pipeline with validation, hyperparameter tuning \\
+Aina Asad & \texttt{src/dataset.py} & PyTorch dataset loader with train/val/test splits \\
 \addlinespace
-Aina Asad & \texttt{recommendation\_engine.py} & Hybrid ranking, genre/era filtering, preference parsing \\
+Aina Asad & \texttt{src/model.py} & Matrix Factorization (SVD) and Neural CF model implementations \\
 \addlinespace
-Aina Asad & \texttt{tmdb\_catalog.py} & TMDB full-load normalization and catalog merging \\
+Aina Asad & \texttt{src/train.py}, \texttt{src/utils.py} & Training loop with validation, hyperparameter tuning, helper utilities \\
 \addlinespace
-Aina Asad & \texttt{foldin.py} & Cold-start fold-in strategy for new users \\
+Aina Asad & \texttt{tmdb\_catalog.py} & TMDB data fetching, \texttt{full\_load\_2005\_2014.json} integration, catalog merging \\
 \addlinespace
-Aina Asad & \texttt{app.py} & Main Streamlit application, page routing, session management \\
+Aina Asad & \texttt{app.py} & Main Streamlit application, top-cast filtering, performance optimization \\
 \midrule
-\multicolumn{3}{l}{\textbf{Member 2: Tehreem Tariq (l242590) — Quality}} \\
+\multicolumn{3}{l}{\textbf{Member 2: Tehreem Tariq (l242590) — Recommendation Engine, Evaluation \& QA}} \\
 \midrule
-Tehreem Tariq & \texttt{src/evaluate.py} & Evaluation metrics (RMSE, MAE, Precision@K, F1) \\
-\addlinespace
-Tehreem Tariq & \texttt{src/bias\_analysis.py} & Error analysis by cohort, genre, fairness metrics \\
+Tehreem Tariq & \texttt{recommendation\_engine.py} & Hybrid ranking, genre/era filtering, preference parsing \\
 \addlinespace
 Tehreem Tariq & \texttt{movie\_metadata.py} & Metadata enrichment, poster recognition, fallback \\
 \addlinespace
+Tehreem Tariq & \texttt{src/evaluate.py}, \texttt{run\_evaluation.py} & Evaluation pipeline, metrics (RMSE, MAE, Precision@K, F1), predictions \\
+\addlinespace
+Tehreem Tariq & \texttt{src/bias\_analysis.py} & Error analysis by activity cohort, genre, exposure metrics \\
+\addlinespace
+Tehreem Tariq & \texttt{inference.py}, \texttt{visualise.py} & Model inference and visualization plots (distributions, correlations) \\
+\addlinespace
+Tehreem Tariq & \texttt{03\_feature\_strategy.py} & Feature engineering strategy updates \\
+\addlinespace
 Tehreem Tariq & \texttt{input\_validation.py} & CSV validation, file limits, sanitization \\
 \addlinespace
-Tehreem Tariq & \texttt{test\_*.py} & Comprehensive test suite (7 test modules) \\
-\addlinespace
-Tehreem Tariq & \texttt{db.py}, \texttt{auth.py} & Database schema, secure authentication \\
+Tehreem Tariq & \texttt{test\_*.py} & Comprehensive test suite (\texttt{test\_app.py}, \texttt{test\_recommendation\_engine.py}, \texttt{test\_movie\_metadata.py}) \\
 \bottomrule
 \end{tabularx}
 \caption{Team responsibility matrix}
@@ -995,9 +971,9 @@ Tehreem Tariq & \texttt{db.py}, \texttt{auth.py} & Database schema, secure authe
 
 \begin{itemize}
     \item Three-page Streamlit dashboard (About, Discover, Recommendations)
-    \item 13 application modules with complete features
+    \item 11 application modules with complete features
     \item 7 test suites with comprehensive coverage
-    \item Authentication and database persistence
+    \item Session-aware state persistence across pages
     \item TMDB integration with incremental sync
     \item Graceful error handling and fallbacks
 \end{itemize}
@@ -1006,7 +982,7 @@ Tehreem Tariq & \texttt{db.py}, \texttt{auth.py} & Database schema, secure authe
 
 \begin{itemize}
     \item Docker containerization support
-    \item Security (bcrypt, input validation, secrets management)
+    \item Security (strict input validation, HTML sanitization, secrets management)
     \item Performance optimization (caching, vectorization)
     \item Comprehensive documentation and testing
     \item Professional Git workflow with clear contributions
@@ -1054,8 +1030,6 @@ GenreGenie/
     catalog.py                  # Movie lookup with LRU caching
     quiz.py                     # Interactive taste quiz (2-step)
     results.py                  # Recommendation gallery display
-    db.py                       # SQLite persistence (users, ratings)
-    auth.py                     # Authentication (bcrypt + PBKDF2)
     foldin.py                   # Cold-start fold-in strategy
     model_loader.py             # SVD model inference
     tune_lambda.py              # Lambda parameter tuning
@@ -1205,8 +1179,8 @@ To enable incremental catalog sync:
 \section*{Appendix E: Contact \& Attribution}
 
 \begin{itemize}
-    \item \textbf{Aina Asad} (l242519): Core system, model architecture, app integration
-    \item \textbf{Tehreem Tariq} (l242590): Evaluation, metadata, quality assurance
+    \item \textbf{Aina Asad} (l242519): Data pipeline, model architecture, TMDB integration, app optimization
+    \item \textbf{Tehreem Tariq} (l242590): Recommendation engine, metadata enrichment, evaluation, bias analysis, quality assurance
     \item \textbf{Repository}: \url{https://github.com/tehreemttariq/GenreGenie}
     \item \textbf{Data}: MovieLens (https://grouplens.org/), TMDB (https://www.themoviedb.org/)
 \end{itemize}

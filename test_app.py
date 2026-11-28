@@ -8,7 +8,10 @@ import pandas as pd
 import recommendation_engine
 from streamlit.testing.v1 import AppTest
 
-from app import _compute_recommendations
+from app import (
+    _compute_recommendations,
+    _title_suggestions,
+)
 from recommendation_engine import prepare_catalog
 from tmdb_catalog import TMDB_MOVIE_ID_OFFSET
 
@@ -20,12 +23,37 @@ def _widget_with_key(widgets, key):
     return next(widget for widget in widgets if widget.key == key)
 
 
+def _apply_genre_selection(app, *indices):
+    selected = set(indices)
+    for checkbox in app.checkbox:
+        if checkbox.key and checkbox.key.startswith("genre_choice_"):
+            index = int(checkbox.key.rsplit("_", 1)[1])
+            checkbox.set_value(index in selected)
+    _widget_with_key(app.button, "apply_genres").click()
+    app.run(timeout=30)
+
+
 def _run_app(start_discover=True):
     app = AppTest.from_file(str(APP_PATH)).run(timeout=30)
     if start_discover and app.session_state["page"] == "About & Model":
         _widget_with_key(app.button, "get_started").click()
         app.run(timeout=30)
     return app
+
+
+def test_title_suggestions_narrow_as_query_grows():
+    labels = {
+        1: "Toy Story (1995)",
+        2: "Toy Story 2 (1999)",
+        3: "Toy Story 3 (2010)",
+        4: "Scary Movie (2000)",
+    }
+
+    first = _title_suggestions(labels, "t", [])
+    narrowed = _title_suggestions(labels, "toy story 2", [])
+
+    assert {title for _, title in first} >= {"Toy Story (1995)", "Toy Story 2 (1999)", "Toy Story 3 (2010)"}
+    assert narrowed == [(2, "Toy Story 2 (1999)")]
 
 
 def _stub_metadata(monkeypatch):
@@ -153,8 +181,7 @@ def test_actor_filter_is_applied_before_genre_ranking():
 def test_valid_text_query_renders_recommendations(monkeypatch):
     _stub_metadata(monkeypatch)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
 
@@ -188,8 +215,7 @@ def test_about_page_and_shuffle_navigation(monkeypatch):
 
     _widget_with_key(app.button, "nav_Discover").click()
     app.run(timeout=30)
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
     assert app.session_state["page"] == "Recommendations"
@@ -220,10 +246,11 @@ def test_discover_exposes_every_catalog_genre_and_granular_eras():
     available_genres = {
         genre for tags in catalog["genre_tags"] for genre in tags
     }
-    visible_buttons = {button.label for button in app.button}
+    visible_genres = {checkbox.label for checkbox in app.checkbox}
 
     assert {"Horror", "Mystery", "Crime", "Fantasy", "Animation"} <= available_genres
-    assert {"Horror", "Mystery", "Crime", "Fantasy", "Animation"} <= visible_buttons
+    assert {"Horror", "Mystery", "Crime", "Fantasy", "Animation"} <= visible_genres
+    assert any(button.key == "apply_genres" for button in app.button)
     assert any("hero-clapperboard" in item.value for item in app.markdown)
     assert any(
         "horror titles from 2020 onward are in the catalog" in item.value
@@ -251,8 +278,7 @@ def test_recommendation_error_displays_exact_exception(monkeypatch):
 
     monkeypatch.setattr(recommendation_engine, "rank_recommendations", fail_rank)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
 
@@ -281,8 +307,7 @@ def test_shuffle_supports_a_ranker_without_shuffle_seed_parameter(
 
     monkeypatch.setattr(recommendation_engine, "rank_recommendations", legacy_ranker)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
     _widget_with_key(app.button, "shuffle_picks").click()
@@ -296,18 +321,14 @@ def test_shuffle_supports_a_ranker_without_shuffle_seed_parameter(
 def test_changing_genre_preferences_avoids_recently_shown_movies(monkeypatch):
     _stub_metadata(monkeypatch)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
     first_ids = set(app.session_state["last_recommendation_ids"])
 
     _widget_with_key(app.button, "back_to_choices").click()
     app.run(timeout=30)
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
-    _widget_with_key(app.button, "genre_choice_1").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 1)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
     second_ids = set(app.session_state["last_recommendation_ids"])
@@ -327,8 +348,7 @@ def test_discover_values_reach_ranker_and_criteria_bar(monkeypatch):
 
     monkeypatch.setattr(recommendation_engine, "rank_recommendations", capture_ranker)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.slider, "lambda_val").set_value(4.2)
     _widget_with_key(app.slider, "min_rating").set_value(4.0)
     _widget_with_key(app.slider, "count").set_value(8)
@@ -356,10 +376,7 @@ def test_active_filters_are_the_genres_rendered_and_ranked(monkeypatch):
 
     monkeypatch.setattr(recommendation_engine, "rank_recommendations", capture_ranker)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
-    _widget_with_key(app.button, "genre_choice_4").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0, 4)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
 
@@ -385,8 +402,7 @@ def test_active_filters_are_the_genres_rendered_and_ranked(monkeypatch):
 def test_romance_choice_only_renders_movies_with_romance(monkeypatch):
     _stub_metadata(monkeypatch)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
 
@@ -408,8 +424,7 @@ def test_romance_choice_only_renders_movies_with_romance(monkeypatch):
 def test_recommendations_navigation_submits_current_discover_filters(monkeypatch):
     _stub_metadata(monkeypatch)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "nav_Recommendations").click()
     app.run(timeout=30)
 
@@ -423,8 +438,7 @@ def test_full_synopsis_dialog_shows_uncut_plot(monkeypatch):
     _stub_metadata(monkeypatch)
     _stub_movie_lens_ranker(monkeypatch)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
 
@@ -494,8 +508,7 @@ def test_recommendation_cards_defer_remote_metadata_until_details_requested(monk
     )
     _stub_movie_lens_ranker(monkeypatch)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
 
@@ -513,8 +526,7 @@ def test_recommendation_cards_defer_remote_metadata_until_details_requested(monk
 def test_movie_card_find_similar_enforces_match_threshold(monkeypatch):
     _stub_metadata(monkeypatch)
     app = _run_app()
-    _widget_with_key(app.button, "genre_choice_0").click()
-    app.run(timeout=30)
+    _apply_genre_selection(app, 0)
     _widget_with_key(app.button, "find_movies").click()
     app.run(timeout=30)
 

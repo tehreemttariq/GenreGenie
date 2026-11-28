@@ -682,6 +682,7 @@ def _rank_similar_movies(
     predictions: dict[int, float] | None,
     seed_genres: list[set[str]],
     seed_decades: set[int],
+    seed_movie_ids: set[int],
     excluded: set[int],
     seen: set[int],
     requested_count: int,
@@ -713,14 +714,18 @@ def _rank_similar_movies(
     )
     genre_similarity = np.zeros(len(catalog), dtype=float)
     for seed_set in seed_genres:
-        pattern = r"(?=\|(?:" + "|".join(
-            re.escape(genre) for genre in sorted(seed_set)
-        ) + r")\|)"
-        shared_genres = normalized_genres.str.count(pattern).to_numpy(dtype=int)
+        seed_genres_norm = sorted(str(genre).casefold() for genre in seed_set)
+        shared_genres = normalized_genres.map(
+            lambda value: sum(
+                1
+                for genre in seed_genres_norm
+                if f"|{genre}|" in str(value)
+            )
+        ).to_numpy(dtype=int)
         union_counts = len(seed_set) + genre_counts - shared_genres
         similarity = np.divide(
             shared_genres,
-            union_counts,
+            np.full(len(union_counts), len(seed_set), dtype=int),
             out=np.zeros(len(catalog), dtype=float),
             where=union_counts > 0,
         )
@@ -740,10 +745,55 @@ def _rank_similar_movies(
 
     rating_scores = np.clip((ratings - 0.5) / 4.5, 0.0, 1.0)
     has_era_score = np.isfinite(era_scores)
+
+    seed_rows = catalog[catalog["movieId"].isin(seed_movie_ids)]
+    seed_directors = {
+        str(value).strip().casefold()
+        for value in seed_rows["director"].dropna().tolist()
+        if str(value).strip()
+    } if "director" in catalog.columns else set()
+    seed_cast = {
+        name.strip().casefold()
+        for value in seed_rows["cast"].dropna().tolist() if str(value).strip()
+        for name in re.split(r"[|;,]", str(value))
+        if name.strip()
+    } if "cast" in catalog.columns else set()
+    director_scores = np.zeros(len(catalog), dtype=float)
+    cast_scores = np.zeros(len(catalog), dtype=float)
+    if seed_directors and "director" in catalog.columns:
+        director_scores = catalog["director"].map(
+            lambda value: 1.0
+            if str(value).strip().casefold() in seed_directors
+            else 0.0
+        ).to_numpy(dtype=float)
+    if seed_cast and "cast" in catalog.columns:
+        cast_scores = catalog["cast"].map(
+            lambda value: (
+                len(
+                    seed_cast.intersection(
+                        {
+                            name.strip().casefold()
+                            for name in (
+                                value
+                                if isinstance(value, (list, tuple, set))
+                                else re.split(r"[|;,]", str(value))
+                            )
+                            if name.strip()
+                        }
+                    )
+                )
+                / len(seed_cast)
+                if isinstance(value, (str, list, tuple, set))
+                else 0.0
+            )
+        ).to_numpy(dtype=float)
+
     match_scores = (
         0.15 * rating_scores
-        + 0.65 * genre_similarity
+        + 0.50 * genre_similarity
         + 0.2 * np.nan_to_num(era_scores, nan=0.0)
+        + 0.10 * director_scores
+        + 0.05 * cast_scores
     ) / (0.8 + 0.2 * has_era_score)
     match_pcts = np.rint(match_scores * 100).astype(int)
 
@@ -909,6 +959,7 @@ def rank_recommendations(
             predictions=predictions,
             seed_genres=seed_genres,
             seed_decades=seed_decades,
+            seed_movie_ids=seeds,
             excluded=excluded,
             seen=seen,
             requested_count=requested_count,
