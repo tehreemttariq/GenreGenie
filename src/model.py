@@ -1,7 +1,5 @@
 
 #GenreGenie Recommendation Models using Scikit-Learn
-
-
 from sklearn.decomposition import TruncatedSVD
 from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler

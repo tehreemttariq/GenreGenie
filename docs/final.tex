@@ -90,7 +90,7 @@
 \vspace{-0.5em}
 
 \begin{abstract}
-GenreGenie is a production-ready Streamlit application that transforms movie discovery through collaborative filtering and real-time TMDB metadata enrichment. This comprehensive report documents the complete system architecture spanning data acquisition, machine learning infrastructure, application layer, and production deployment. The application implements regularized SVD matrix factorization trained on 100,000+ MovieLens ratings, integrates TMDB catalog normalization with incremental synchronization, provides hybrid ranking with genre-era filtering, and delivers personalized recommendations through an intuitive web interface. We detail all phases from problem definition through full implementation, including data preprocessing, model training and evaluation, metadata normalization, recommendation generation, user interface design, session state persistence, and rigorous testing protocols.
+GenreGenie is a Streamlit application that transforms movie discovery through collaborative filtering and TMDB metadata enrichment. This report documents the complete system architecture spanning data acquisition, machine learning infrastructure, application logic, and evaluation. The application implements SVD matrix factorization trained on MovieLens ratings, integrates TMDB catalog normalization with incremental synchronization, provides hybrid ranking with genre-era filtering, and delivers personalized recommendations through a web interface.
 \end{abstract}
 
 \tableofcontents
@@ -109,7 +109,7 @@ Modern streaming platforms confront users with thousands of available titles, cr
 \textbf{GenreGenie} addresses this by implementing a production-grade movie discovery engine that:
 
 \begin{enumerate}
-    \item Learns user preferences from collaborative viewing signals (ratings and implicit feedback)
+    \item Learns user preferences from MovieLens rating signals
     \item Enriches sparse MovieLens data with TMDB live metadata (budgets, runtimes, credits, posters)
     \item Ranks recommendations via hybrid scoring combining SVD predictions with metadata filters
     \item Adapts recommendations dynamically based on genre, era, and user exploration history
@@ -132,9 +132,8 @@ Modern streaming platforms confront users with thousands of available titles, cr
     \item \textbf{TMDB Integration}: Enriches sparse MovieLens with poster, credits, synopsis, runtime, budget metadata
     \item \textbf{Incremental Catalog Sync}: Background TMDB API synchronization maintains fresh metadata
     \item \textbf{Session-Aware Exploration}: Tracks viewed movies, deprioritizes repeats, supports genre-era refinement
-    \item \textbf{Upload Support}: Poster OCR recognition and watchlist CSV import for priming recommendations
     \item \textbf{Metadata Fallback}: Graceful degradation when APIs unavailable or model missing
-    \item \textbf{Production Deployment}: Docker-ready with strict input validation, session state persistence, and error handling
+    \item \textbf{Runtime Reliability}: Strict input validation, session state persistence, model fallback, and error handling
 \end{enumerate}
 
 \subsection{AI Justification}
@@ -146,7 +145,7 @@ Machine learning is essential because:
     \item \textbf{Scalability}: Rules-based systems suffer $O(N \cdot M)$ complexity; ML optimizes sparse matrices efficiently
     \item \textbf{Matrix Factorization}: Reduces high-dimensional user-item interactions into interpretable latent factors:
     \begin{equation}
-        \min_{P, Q} \sum_{(u,i) \in R} \left( r_{ui} - \mathbf{p}_u^T \mathbf{q}_i \right)^2 + \lambda \left( \|\mathbf{p}_u\|^2 + \|\mathbf{q}_i\|^2 \right)
+        \hat r_{ui} = \mu + \mathbf{p}_u^T \mathbf{q}_i
     \end{equation}
     \item \textbf{Continuous Adaptation}: Models retrain as new ratings arrive, enabling temporal personalization
     \item \textbf{Hybrid Ranking}: Combines SVD predictions with deterministic filters for explainable, controlled recommendations
@@ -281,7 +280,7 @@ Applied to: rating count, average rating (zero mean, unit variance)
     \label{fig:rating_dist}
 \end{figure}
 
-Mean rating $\approx 3.5/5.0$ with selection bias—users rate content they like. This requires regularization in collaborative filtering to avoid recommending only popular movies.
+Mean rating $\approx 3.5/5.0$ with selection bias—users tend to rate content they chose to watch. This can bias collaborative predictions toward observed popular or highly rated content.
 
 \subsubsection{Genre Distribution}
 \begin{figure}[H]
@@ -619,7 +618,7 @@ GenreGenie is a Streamlit web application implementing a three-page discovery da
 
 \begin{enumerate}
     \item \textbf{About}: Welcome, feature overview, and navigation
-    \item \textbf{Discover}: Genre-era filtering, preference upload, recommendation tuning
+    \item \textbf{Discover}: Genre-era filtering, preference input, recommendation tuning
     \item \textbf{My Recommendations}: Gallery view of personalized movie suggestions with details
 \end{enumerate}
 
@@ -647,12 +646,11 @@ Hybrid ranking and metadata parsing:
 \begin{itemize}
     \item Genre synonym resolution (e.g., ``sci-fi'' $\rightarrow$ ``Sci-Fi'')
     \item Mood presets (``Romantic'', ``Funny / Feel-Good'', era-based moods)
-    \item User preference parsing from upload or UI input
+    \item User preference parsing from prompt and UI input
     \item Strict genre filtering with relaxation when pool too small
     \item Era-based filtering (classic, decade, modern)
     \item Seeded ranking blending SVD predictions with controlled exploration
     \item Viewed movie deprioritization within session
-    \item Poster-title matching via OCR (Tesseract when available) or fuzzy filename matching
 \end{itemize}
 
 \subsubsection{Movie Metadata (\texttt{movie\_metadata.py})}
@@ -722,17 +720,16 @@ Recommendation gallery and movie cards:
     \item Similar movies discovery (75\% metadata match threshold)
 \end{itemize}
 
-\subsubsection{Fold-In Strategy (\texttt{foldin.py})}
+\subsubsection{Fold-In Strategy}
 
 Cold-start recommendations for new users:
 
 \begin{itemize}
-    \item Ridge regression without retraining SVD
-    \item Given partial user rating history (10+ ratings), optimizes latent user vector
-    \item Produces recommendations matching learned patterns
-    \item No retraining required—uses existing item factors
-    \item Lambda tuning via \texttt{tune\_lambda.py} for regularization tradeoff
-    \item Metrics: cosine similarity, top-K overlap, RMSE on held-out ratings
+    \item Ridge regression without retraining the production SVD model
+    \item For a partial preference history, solves for a latent user vector using existing item factors
+    \item Uses a configurable regularizer, \(\lambda\), to control sensitivity to seed items
+    \item No retraining is required for the cold-start user
+    \item Predictions are clipped to the valid 0.5--5.0 rating range
 \end{itemize}
 
 \subsubsection{Model Loader (\texttt{model\_loader.py})}
@@ -801,11 +798,9 @@ Frontend & Streamlit 1.x \\
 Backend ML & Scikit-Learn, NumPy, Pandas \\
 Data Processing & Python 3.9+, Pandas, NumPy \\
 Metadata Fetching & requests, PIL (Pillow), BeautifulSoup4 \\
-OCR & Tesseract (optional) \\
 TMDB Integration & TMDB v3 REST API, v4 Read Access Token \\
 Version Control & Git \\
 Testing & pytest \\
-Containerization & Docker (optional) \\
 State Management & Streamlit Session State \\
 \bottomrule
 \end{tabular}
@@ -880,7 +875,6 @@ test\_app.py & app.py & Page routing, state, rendering \\
 test\_recommendation\_engine.py & recommendation\_engine.py & Ranking, filtering, parsing \\
 test\_movie\_metadata.py & movie\_metadata.py & Metadata fetching, fallback \\
 test\_tmdb\_catalog.py & tmdb\_catalog.py & Catalog normalization, merging \\
-test\_foldin.py & foldin.py & Cold-start, ridge regression \\
 test\_model\_mappings.py & model\_loader.py & Model loading, inference \\
 test\_tmdb\_incremental\_sync.py & 04\_tmdb\_incremental\_sync.py & API sync, checkpoints \\
 \bottomrule
@@ -919,9 +913,9 @@ test\_tmdb\_incremental\_sync.py & 04\_tmdb\_incremental\_sync.py & API sync, ch
 \midrule
 Aina Asad & \texttt{data\_scripts/} (Phase 2) & Data collection, cleaning, and feature engineering pipeline \\
 \addlinespace
-Aina Asad & \texttt{src/dataset.py} & PyTorch dataset loader with train/val/test splits \\
+Aina Asad & \texttt{src/dataset.py} & NumPy/Pandas data preparation with train/validation/test splits \\
 \addlinespace
-Aina Asad & \texttt{src/model.py} & Matrix Factorization (SVD) and Neural CF model implementations \\
+Aina Asad & \texttt{src/model.py} & SVD matrix factorization and baseline collaborative-filtering implementations \\
 \addlinespace
 Aina Asad & \texttt{src/train.py}, \texttt{src/utils.py} & Training loop with validation, hyperparameter tuning, helper utilities \\
 \addlinespace
@@ -981,7 +975,6 @@ Tehreem Tariq & \texttt{test\_*.py} & Comprehensive test suite (\texttt{test\_ap
 \subsection{Production Readiness}
 
 \begin{itemize}
-    \item Docker containerization support
     \item Security (strict input validation, HTML sanitization, secrets management)
     \item Performance optimization (caching, vectorization)
     \item Comprehensive documentation and testing
@@ -1030,9 +1023,7 @@ GenreGenie/
     catalog.py                  # Movie lookup with LRU caching
     quiz.py                     # Interactive taste quiz (2-step)
     results.py                  # Recommendation gallery display
-    foldin.py                   # Cold-start fold-in strategy
     model_loader.py             # SVD model inference
-    tune_lambda.py              # Lambda parameter tuning
     input_validation.py         # CSV/image validation, sanitization
 
   ML INFRASTRUCTURE
@@ -1077,8 +1068,6 @@ GenreGenie/
     models/
       svd_model.pkl             # Production SVD model
       mappings.json             # User/movie ID mappings
-      neural_cf_best.pth        # Optional neural model
-      matrix_factorization_best.pth  # Optional model
 
   EVALUATION RESULTS
     results/
@@ -1106,7 +1095,6 @@ GenreGenie/
     test_recommendation_engine.py  # Ranking and filtering
     test_movie_metadata.py      # Metadata and fallback
     test_tmdb_catalog.py        # Catalog normalization
-    test_foldin.py              # Fold-in validation
     test_model_mappings.py      # Model loading
     test_tmdb_incremental_sync.py  # Sync functionality
 
